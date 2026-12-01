@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#c8102e">
+<title>Cesta na Jarošku</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f6f4,#121314);--card:light-dark(#fff,#1c1e20);--ink:light-dark(#141414,#f1f1f1);--mut:light-dark(#62666b,#a4a9ae);--line:light-dark(#e2e2df,#2c2f33);--red:#c8102e;--walk:#1f6feb;--ride:#c8102e;--stop:#e8a400}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--red);color:#fff;padding:14px 16px 12px}
+header h1{margin:0;font-size:20px;line-height:1.2}
+header p{margin:2px 0 0;font-size:13px;opacity:.85}
+main{max-width:640px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 8px}
+label{display:block;font-size:14px;color:var(--mut);margin:8px 0 4px}
+select,input{width:100%;font:inherit;font-size:16px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:600;min-height:46px;padding:10px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--red);border-color:var(--red);color:#fff;width:100%;font-size:18px;min-height:58px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #1f6feb;outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 140px}
+.big{font-size:44px;font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums}
+.phase{display:inline-block;padding:4px 10px;border-radius:99px;font-size:14px;font-weight:600;color:#fff;background:var(--walk)}
+.phase.ride{background:var(--ride)}.phase.stop{background:var(--stop);color:#111}.phase.wait{background:#6e40c9}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.kv{background:var(--bg);border-radius:10px;padding:8px 10px}.kv b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.kv span{font-size:13px;color:var(--mut)}
+.note{font-size:13px;color:var(--mut)}.warn{color:#b35900}
+#map{height:280px;border-radius:12px;margin-top:10px;background:var(--bg)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:6px 4px;border-bottom:1px solid var(--line)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hidden{display:none}
+pre{white-space:pre-wrap;font-size:13px;background:var(--bg);padding:8px;border-radius:8px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:6px}.legend i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:4px}
+</style>
+</head>
+<body>
+<header><h1>Cesta na Jarošku</h1><p>Záznam cesty z Moravského nám. / nám. 28. října na Gymnázium tř. Kpt. Jaroše</p></header>
+<main>
+
+<section class="card" id="setup">
+  <h2>Nová cesta</h2>
+  <label for="origin">Odkud jdu</label>
+  <select id="origin"><option>Moravské náměstí</option><option>Náměstí 28. října</option><option>Jinde</option></select>
+  <label for="mode">Jak pojedu</label>
+  <select id="mode"><option value="auto">Pěšky nebo MHD – rozpoznat automaticky</option><option value="walk">Jen pěšky</option></select>
+  <p class="note" id="targetInfo"></p>
+  <button class="pri" id="startBtn">Start</button>
+  <p class="note">Během záznamu nech displej zapnutý a prohlížeč v popředí – webová stránka na pozadí GPS nedostane.</p>
+</section>
+
+<section class="card hidden" id="live">
+  <div class="row" style="align-items:center"><span class="phase" id="phase">Chůze</span><span class="note" id="gpsInfo" style="text-align:right">GPS…</span></div>
+  <div class="big" id="clock">0:00</div>
+  <div class="grid">
+    <div class="kv"><b id="kDist">0 m</b><span>do cíle</span></div>
+    <div class="kv"><b id="kStops">0</b><span>stání (semafor)</span></div>
+    <div class="kv"><b id="kStopT">0 s</b><span>čas stáním</span></div>
+    <div class="kv"><b id="kLine">–</b><span id="kLineL">linka / zpoždění</span></div>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <button id="lightBtn">Stojím na semaforu</button>
+    <button id="boardBtn">Nastoupil jsem</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button id="finishBtn">Jsem v cíli</button>
+    <button id="cancelBtn">Zrušit</button>
+  </div>
+  <p class="note" id="streamInfo"></p>
+</section>
+
+<section class="card hidden" id="result">
+  <h2 id="resTitle">Výsledek</h2>
+  <div class="grid" id="resGrid"></div>
+  <label for="sema">Semafory (pro tabulku)</label>
+  <select id="sema"><option value="zelená">zelená – synchronizovaný</option><option value="červená">červená – nesynchronizovaný</option><option value="modrá">modrá – nešel jsem přes semafor</option></select>
+  <label>Řádek pro tabulku „Zpoždění linek“</label>
+  <pre id="sheetLine"></pre>
+  <div class="row"><button id="copyBtn">Zkopírovat řádek</button><button id="gpxBtn">Stáhnout trasu (GPX)</button></div>
+  <div id="map"></div>
+  <div class="legend"><span><i style="background:var(--walk)"></i>chůze</span><span><i style="background:var(--ride)"></i>jízda</span><span><i style="background:var(--stop)"></i>stání</span></div>
+  <div style="margin-top:10px"><button id="newBtn" style="width:100%">Další cesta</button></div>
+</section>
+
+<section class="card">
+  <h2>Porovnání tras</h2>
+  <div id="compare" class="note">Zatím žádné cesty.</div>
+</section>
+
+<section class="card">
+  <h2>Historie</h2>
+  <div id="history" class="note">Zatím žádné cesty.</div>
+  <div class="row" style="margin-top:10px"><button id="csvBtn">Stáhnout CSV</button><button id="clearBtn">Smazat vše</button></div>
+</section>
+
+<section class="card">
+  <h2>Nastavení cíle</h2>
+  <p class="note">Výchozí bod cíle je jen přibližný. Jednou se postav ke vchodu gymnázia a klepni na tlačítko – cesta se pak ukončí sama, jakmile se k němu přiblížíš.</p>
+  <div class="row"><button id="setTargetBtn">Nastavit cíl na moji polohu</button></div>
+  <label for="radius">Poloměr cíle (m)</label>
+  <input id="radius" type="number" min="15" max="150" value="35" inputmode="numeric">
+  <button id="simBtn" style="margin-top:10px;width:100%">Vyzkoušet na simulované cestě</button>
+</section>
+
+<p class="note" style="text-align:center">Polohy a zpoždění vozů: KORDIS JMK a statutární město Brno (data.brno.cz), CC BY 4.0. Mapa © OpenStreetMap.</p>
+</main>
+
+<script id="core">
+/* ---------- Jádro: čistá logika bez DOM (testovatelná) ---------- */
+const STREAM_URL = 'wss://gis.brno.cz/geoevent/ws/services/Kordis_stream/StreamServer/subscribe';
+const STREAM_FIELDS = 'ID,VType,LineName,Lat,Lng,Bearing,Delay,LastStopID,FinalStopID,IsInactive,TimeUpdated';
+const VTYPE = {0:'tram',1:'trolejbus',2:'autobus',4:'bus'};
+const CFG = {
+  stillWindow: 6,      // s – okno pro posouzení, zda stojím
+  stillDist: 4.5,      // m – posun menší = stojím
+  stopMin: 4,          // s – min. délka stání, aby se počítalo
+  rideSpeed: 4.5,      // m/s (~16 km/h) – rychleji = jedu
+  rideConfirm: 8,      // s – jak dlouho musím jet rychle
+  rideEndSlow: 35,     // s – bez rychlé jízdy + chůze = vystoupil
+  matchMax: 150        // m – max. průměrná vzdálenost vozu
+};
+function distM(a, b) {
+  const R = 6371000, r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r, dLon = (b.lng - a.lng) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+function fmtDur(s) { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return m + ':' + String(s % 60).padStart(2, '0'); }
+
+function createTrip(opts) {
+  return {
+    origin: opts.origin, mode: opts.mode, target: opts.target, radius: opts.radius,
+    start: null, end: null, pts: [],
+    phase: 'walk',          // walk | stop | ride
+    stops: [],              // {t0,t1,lat,lng,kind:'light'|'wait'|'manual'}
+    curStop: null,
+    rides: [],              // {t0,t1,veh:null}
+    fastSince: null, lastFast: null,
+    vehicles: new Map(),    // ID -> {a, hist:[{t,lat,lng,delay}]}
+    arrived: false
+  };
+}
+// poloha uživatele v čase t (interpolace)
+function posAt(trip, t) {
+  const p = trip.pts; if (!p.length) return null;
+  if (t <= p[0].t) return p[0]; if (t >= p[p.length - 1].t) return p[p.length - 1];
+  let lo = 0, hi = p.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p[m].t <= t) lo = m; else hi = m; }
+  const a = p[lo], b = p[hi], f = (t - a.t) / ((b.t - a.t) || 1);
+  return { t, lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f };
+}
+// vrátí seznam událostí pro UI
+function addPoint(trip, pt) {
+  const ev = [];
+  if (pt.acc != null && pt.acc > 40) return ev; // nepřesný fix zahodit
+  if (trip.start == null) trip.start = pt.t;
+  const prev = trip.pts[trip.pts.length - 1];
+  if (prev && pt.t <= prev.t) return ev;
+  trip.pts.push(pt);
+  const t = pt.t;
+  // rychlost: z GPS, jinak z posunu za posledních pár s
+  let back = null;
+  for (let i = trip.pts.length - 1; i >= 0; i--) { if (t - trip.pts[i].t >= CFG.stillWindow) { back = trip.pts[i]; break; } }
+  let v = pt.speed;
+  if ((v == null || isNaN(v)) && prev) v = distM(prev, pt) / ((t - prev.t) || 1);
+  pt.v = v;
+  const moved = back ? distM(back, pt) : null;
+  const still = back != null && moved < CFG.stillDist && (v == null || v < 1.2);
+  // průměrná rychlost za ~4 s (odolná vůči skokům GPS)
+  let b4 = null;
+  for (let i = trip.pts.length - 1; i >= 0; i--) { if (t - trip.pts[i].t >= 4) { b4 = trip.pts[i]; break; } }
+  const vAvg = b4 ? distM(b4, pt) / (t - b4.t) : (pt.speed ?? 0);
+  pt.vAvg = vAvg;
+
+  // --- jízda ---
+  if (trip.mode !== 'walk') {
+    if (vAvg >= CFG.rideSpeed) { if (trip.fastSince == null) trip.fastSince = t; trip.lastFast = t; }
+    else if (trip.phase !== 'ride' && vAvg < CFG.rideSpeed * 0.6) trip.fastSince = null;
+    if (trip.phase !== 'ride' && trip.fastSince != null && t - trip.fastSince >= CFG.rideConfirm) {
+      startRide(trip, trip.fastSince, ev);
+    }
+    if (trip.phase === 'ride' && !trip.manualRide && trip.lastFast != null && t - trip.lastFast >= CFG.rideEndSlow) {
+      // chůze = pomalý, ale nenulový posun
+      if (back && moved > 4 && moved < 25) endRide(trip, trip.lastFast + 5, ev);
+    }
+  }
+  // --- stání (jen mimo jízdu) ---
+  if (trip.phase !== 'ride') {
+    if (still) {
+      if (!trip.curStop) { trip.curStop = { t0: back.t, t1: t, lat: pt.lat, lng: pt.lng, kind: 'light' }; trip.phase = 'stop'; ev.push('stopStart'); }
+      else trip.curStop.t1 = t;
+    } else if (trip.curStop && back && moved > CFG.stillDist * 1.5) {
+      closeStop(trip, ev);
+    }
+  }
+  // --- cíl ---
+  if (trip.target && distM(pt, trip.target) <= trip.radius) { trip.arrived = true; ev.push('arrived'); }
+  return ev;
+}
+function closeStop(trip, ev) {
+  const s = trip.curStop; trip.curStop = null;
+  if (trip.phase === 'stop') trip.phase = 'walk';
+  if (s && s.t1 - s.t0 >= CFG.stopMin) { trip.stops.push(s); ev && ev.push('stopEnd'); }
+}
+function startRide(trip, t0, ev, manual) {
+  if (trip.phase === 'ride') return;
+  // stání těsně před jízdou = čekání na zastávce
+  if (trip.curStop) { trip.curStop.kind = 'wait'; trip.curStop.t1 = Math.min(trip.curStop.t1, t0); closeStop(trip); }
+  const last = trip.stops[trip.stops.length - 1];
+  if (last && last.kind === 'light' && t0 - last.t1 < 20) last.kind = 'wait';
+  trip.phase = 'ride'; trip.manualRide = !!manual;
+  trip.rides.push({ t0, t1: null, veh: null });
+  ev && ev.push('rideStart');
+}
+function endRide(trip, t1, ev) {
+  const r = trip.rides[trip.rides.length - 1]; if (!r || r.t1 != null) return;
+  r.t1 = t1; trip.phase = 'walk'; trip.fastSince = null; trip.manualRide = false;
+  r.veh = matchVehicle(trip, r);
+  ev && ev.push('rideEnd');
+}
+// zpráva z proudu KORDIS
+function addVehicleMsg(trip, msg, now) {
+  const a = msg && (msg.attributes || msg); if (!a || a.ID == null) return;
+  let lat = a.Lat, lng = a.Lng;
+  if (!Number.isFinite(lat) && msg.geometry) { lat = msg.geometry.y; lng = msg.geometry.x; }
+  if (!Number.isFinite(lat) || !(a.VType in VTYPE) || a.IsInactive === true || a.IsInactive === 'true') return;
+  if (trip.target && distM({ lat, lng }, trip.target) > 4000) return;
+  let t = now;
+  const tu = Number(a.TimeUpdated);
+  if (Number.isFinite(tu) && Math.abs(tu - now * 1000) < 180000) t = tu / 1000;
+  let v = trip.vehicles.get(a.ID);
+  if (!v) { v = { hist: [] }; trip.vehicles.set(a.ID, v); }
+  v.a = a; v.hist.push({ t, lat, lng, delay: Number.isFinite(a.Delay) ? a.Delay : null });
+  if (v.hist.length > 120) v.hist.shift();
+}
+function matchVehicle(trip, ride, nowT) {
+  const t1 = ride.t1 != null ? ride.t1 : nowT;
+  let best = null;
+  for (const [id, v] of trip.vehicles) {
+    let sum = 0, n = 0;
+    for (const h of v.hist) {
+      if (h.t < ride.t0 - 5 || h.t > t1 + 5) continue;
+      const p = posAt(trip, h.t); if (!p) continue;
+      sum += distM(p, h); n++;
+    }
+    if (!n) continue;
+    const mean = sum / n, score = mean / Math.min(n, 3);
+    if (mean <= CFG.matchMax && (!best || score < best.score)) best = { id, n, mean, score, v };
+  }
+  if (!best) return null;
+  const h = best.v.hist, a = best.v.a;
+  const near = (tt) => h.reduce((b, x) => (Math.abs(x.t - tt) < Math.abs(b.t - tt) ? x : b), h[0]);
+  return { id: best.id, line: String(a.LineName ?? '?'), type: VTYPE[a.VType] || '', samples: best.n, dist: Math.round(best.mean),
+    delayBoard: near(ride.t0).delay, delayAlight: near(t1).delay };
+}
+function summarize(trip) {
+  const end = trip.end ?? (trip.pts.length ? trip.pts[trip.pts.length - 1].t : trip.start);
+  let dist = 0; for (let i = 1; i < trip.pts.length; i++) dist += distM(trip.pts[i - 1], trip.pts[i]);
+  const all = trip.stops.concat(trip.curStop && trip.curStop.t1 - trip.curStop.t0 >= CFG.stopMin ? [trip.curStop] : []);
+  const lights = all.filter(s => s.kind !== 'wait'), waits = all.filter(s => s.kind === 'wait');
+  const sum = a => a.reduce((s, x) => s + (x.t1 - x.t0), 0);
+  const rideT = trip.rides.reduce((s, r) => s + ((r.t1 ?? end) - r.t0), 0);
+  const veh = trip.rides.map(r => r.veh).find(Boolean) || null;
+  const total = end - trip.start;
+  return { total, dist: Math.round(dist), lights: lights.length, lightT: sum(lights), waitT: sum(waits), rideT,
+    walkT: Math.max(0, total - rideT - sum(lights) - sum(waits)), veh, rides: trip.rides.length };
+}
+if (typeof module !== 'undefined') module.exports = { CFG, createTrip, addPoint, addVehicleMsg, startRide, endRide, matchVehicle, summarize, distM, posAt };
+</script>
+
+<script>
+{
+/* ---------- UI ---------- */
+const $ = id => document.getElementById(id);
+const DEFAULT_TARGET = { lat: 49.20105, lng: 16.61325 }; // přibližně tř. Kpt. Jaroše 14 – doporučeno zkalibrovat
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+let target = store.get('jk.target', null);
+let trip = null, watchId = null, ws = null, wakeLock = null, tick = null, sim = null, lastResult = null, map = null;
+
+function targetText() {
+  $('targetInfo').innerHTML = target ? 'Cíl: vchod gymnázia (nastaven tebou), poloměr ' + radius() + ' m.'
+    : '<span class="warn">Cíl je zatím jen přibližný – doporučuju ho jednou nastavit dole v „Nastavení cíle“.</span>';
+}
+const radius = () => Math.min(150, Math.max(15, Number($('radius').value) || 35));
+$('radius').value = store.get('jk.radius', 35);
+$('radius').addEventListener('change', () => { store.set('jk.radius', radius()); targetText(); });
+targetText();
+
+function show(id) { for (const s of ['setup', 'live', 'result']) $(s).classList.toggle('hidden', s !== id); window.scrollTo(0, 0); }
+
+async function keepAwake() { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (trip && document.visibilityState === 'visible') keepAwake(); });
+
+function connectStream() {
+  if (ws || !trip || trip.mode === 'walk') return;
+  try { ws = new WebSocket(STREAM_URL); } catch { $('streamInfo').textContent = 'Data o vozech nedostupná.'; return; }
+  let count = 0;
+  ws.onopen = () => { ws.send(JSON.stringify({ filter: { outFields: STREAM_FIELDS } })); $('streamInfo').textContent = 'Připojeno k polohám vozů MHD.'; };
+  ws.onmessage = e => {
+    let j; try { j = JSON.parse(e.data); } catch { return; }
+    if (!trip) return;
+    addVehicleMsg(trip, j, Date.now() / 1000);
+    if (++count % 200 === 0) $('streamInfo').textContent = 'Poloh vozů v okolí: ' + trip.vehicles.size;
+  };
+  ws.onclose = () => { ws = null; if (trip && !sim) setTimeout(connectStream, 4000); };
+  ws.onerror = () => { $('streamInfo').textContent = 'Spojení s polohami vozů se nepodařilo, zkouším znovu…'; ws && ws.close(); };
+}
+
+function onEvents(ev) {
+  if (ev.includes('arrived')) { navigator.vibrate?.([200, 100, 200]); finish(); return; }
+  if (ev.includes('rideStart')) navigator.vibrate?.(150);
+  if (ev.includes('stopStart')) navigator.vibrate?.(60);
+}
+function onPos(p) {
+  if (!trip) return;
+  const c = p.coords;
+  const ev = addPoint(trip, { t: p.timestamp / 1000, lat: c.latitude, lng: c.longitude, acc: c.accuracy, speed: c.speed });
+  $('gpsInfo').textContent = 'GPS ±' + Math.round(c.accuracy) + ' m';
+  render(); onEvents(ev);
+}
+function render() {
+  if (!trip || trip.start == null) return;
+  const now = trip.pts.length ? Math.max(trip.pts[trip.pts.length - 1].t, sim ? 0 : Date.now() / 1000) : Date.now() / 1000;
+  $('clock').textContent = fmtDur(now - trip.start);
+  const last = trip.pts[trip.pts.length - 1];
+  $('kDist').textContent = last ? Math.round(distM(last, trip.target)) + ' m' : '–';
+  const s = summarize(trip);
+  $('kStops').textContent = s.lights; $('kStopT').textContent = Math.round(s.lightT) + ' s';
+  const ph = $('phase'); ph.className = 'phase ' + (trip.phase === 'ride' ? 'ride' : trip.phase === 'stop' ? 'stop' : '');
+  ph.textContent = trip.phase === 'ride' ? 'Jízda MHD' : trip.phase === 'stop' ? 'Stojím' : 'Chůze';
+  $('boardBtn').textContent = trip.phase === 'ride' ? 'Vystoupil jsem' : 'Nastoupil jsem';
+  const r = trip.rides[trip.rides.length - 1];
+  const m = r ? (r.veh || matchVehicle(trip, r, now)) : null;
+  $('kLine').textContent = m ? m.line + (m.delayBoard != null ? ' / ' + fmtDelay(m.delayBoard) : '') : '–';
+  $('kLineL').textContent = m ? 'linka / zpoždění (' + m.type + ')' : 'linka / zpoždění';
+}
+function fmtDelay(d) { if (d == null) return '?'; return (Math.round(d * 10) / 10) + ' min'; }
+
+function begin(isSim) {
+  trip = createTrip({ origin: $('origin').value, mode: $('mode').value, target: target || DEFAULT_TARGET, radius: radius() });
+  show('live'); $('streamInfo').textContent = ''; $('gpsInfo').textContent = 'Čekám na GPS…';
+  $('clock').textContent = '0:00';
+  keepAwake();
+  if (isSim) return;
+  if (!navigator.geolocation) { $('gpsInfo').textContent = 'Prohlížeč nemá GPS.'; return; }
+  watchId = navigator.geolocation.watchPosition(onPos, err => {
+    $('gpsInfo').textContent = err.code === 1 ? 'Povol přístup k poloze!' : 'GPS chyba: ' + err.message;
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  connectStream();
+  tick = setInterval(render, 1000);
+}
+function stopAll() {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId); watchId = null;
+  clearInterval(tick); tick = null; clearInterval(sim); sim = null;
+  const w = ws; ws = null; w && w.close();
+  try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
+}
+function finish() {
+  if (!trip) return;
+  const t = trip;
+  t.end = t.pts.length ? t.pts[t.pts.length - 1].t : Date.now() / 1000;
+  if (t.phase === 'ride') endRide(t, t.end);
+  if (t.curStop) { const s = t.curStop; t.curStop = null; if (s.t1 - s.t0 >= CFG.stopMin) t.stops.push(s); }
+  stopAll(); trip = null;
+  const s = summarize(t);
+  const rec = { date: new Date(t.start * 1000).toISOString(), origin: t.origin, arrived: t.arrived, ...s,
+    line: s.veh ? s.veh.line : '', delay: s.veh ? s.veh.delayBoard : null, sema: s.lights ? 'červená' : 'zelená',
+    track: t.pts.map(p => [+p.lat.toFixed(6), +p.lng.toFixed(6), Math.round(p.t)]),
+    stops: t.stops.map(x => ({ kind: x.kind, lat: x.lat, lng: x.lng, d: Math.round(x.t1 - x.t0) })), rides: t.rides.map(r => [r.t0, r.t1]) };
+  delete rec.veh;
+  if (!t.isSim) { const h = store.get('jk.history', []); h.push(rec); store.set('jk.history', h); }
+  lastResult = rec; showResult(rec, s); renderHistory();
+}
+function showResult(rec, s) {
+  show('result');
+  $('resTitle').textContent = (rec.origin) + ' → Jaroška: ' + fmtDur(rec.total) + (rec.arrived ? '' : ' (ukončeno ručně)');
+  const kv = [[fmtDur(s.walkT), 'chůze'], [fmtDur(s.rideT), 'jízda MHD'], [s.lights + '× / ' + Math.round(s.lightT) + ' s', 'stání na semaforech'],
+    [fmtDur(s.waitT), 'čekání na zastávce'], [s.dist + ' m', 'ušlá vzdálenost'],
+    [s.veh ? s.veh.line + ' (' + s.veh.type + ')' : (s.rides ? 'nepoznáno' : '–'), 'linka'],
+    [s.veh ? fmtDelay(s.veh.delayBoard) : '–', 'zpoždění při nástupu'], [s.veh ? fmtDelay(s.veh.delayAlight) : '–', 'zpoždění při výstupu']];
+  $('resGrid').innerHTML = kv.map(([b, l]) => '<div class="kv"><b></b><span></span></div>').join('');
+  [...$('resGrid').children].forEach((el, i) => { el.querySelector('b').textContent = kv[i][0]; el.querySelector('span').textContent = kv[i][1]; });
+  $('sema').value = rec.sema; updateLine();
+  drawMap(rec);
+}
+function updateLine() {
+  if (!lastResult) return;
+  const r = lastResult, d = new Date(r.date);
+  const time = d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+  const place = r.origin.startsWith('Morav') ? 'moravak' : r.origin.startsWith('Nám') ? '28. října' : r.origin;
+  $('sheetLine').textContent = (r.line || 'pěšky') + ', ' + (r.delay != null ? Math.round(r.delay) + ' min' : '–') + ', ' + time + ', ' + place +
+    ', semafory: ' + $('sema').value + ', celkem ' + fmtDur(r.total);
+}
+$('sema').addEventListener('change', () => {
+  if (!lastResult) return; lastResult.sema = $('sema').value;
+  const h = store.get('jk.history', []); const i = h.findIndex(x => x.date === lastResult.date);
+  if (i >= 0) { h[i].sema = lastResult.sema; store.set('jk.history', h); }
+  updateLine(); renderHistory();
+});
+function drawMap(rec) {
+  const el = $('map');
+  if (!window.L || !rec.track.length) { el.innerHTML = '<p class="note" style="padding:10px">Mapa se nenačetla (offline?).</p>'; return; }
+  if (map) { map.remove(); map = null; }
+  map = L.map(el, { attributionControl: true });
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+  const inRide = t => rec.rides.some(([a, b]) => t >= a && t <= (b ?? Infinity));
+  let seg = [], mode = null;
+  const flush = () => { if (seg.length > 1) L.polyline(seg, { color: mode ? '#c8102e' : '#1f6feb', weight: 5 }).addTo(map); };
+  for (const [la, ln, t] of rec.track) { const m = inRide(t); if (m !== mode) { flush(); seg = seg.slice(-1); mode = m; } seg.push([la, ln]); }
+  flush();
+  for (const s of rec.stops) L.circleMarker([s.lat, s.lng], { radius: 7, color: s.kind === 'wait' ? '#6e40c9' : '#e8a400', fillOpacity: .9 })
+    .bindTooltip((s.kind === 'wait' ? 'čekání ' : 'stání ') + s.d + ' s').addTo(map);
+  const tg = target || DEFAULT_TARGET; L.circle([tg.lat, tg.lng], { radius: radius(), color: '#141414', weight: 1 }).addTo(map);
+  map.fitBounds(L.latLngBounds(rec.track.map(p => [p[0], p[1]])).pad(0.2));
+}
+function renderHistory() {
+  const h = store.get('jk.history', []);
+  if (!h.length) { $('history').textContent = 'Zatím žádné cesty.'; $('compare').textContent = 'Zatím žádné cesty.'; return; }
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  $('history').innerHTML = '<table><tr><th>Datum</th><th>Odkud</th><th class="n">Čas</th><th class="n">Semafory</th><th>Linka</th><th></th></tr>' +
+    h.slice().reverse().map((r, i) => { const d = new Date(r.date);
+      return '<tr><td>' + d.getDate() + '. ' + (d.getMonth() + 1) + '. ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + '</td><td>' + esc(r.origin.replace('náměstí', 'nám.')) +
+        '</td><td class="n">' + fmtDur(r.total) + '</td><td class="n">' + r.lights + '× ' + Math.round(r.lightT) + ' s</td><td>' + esc(r.line || '–') +
+        (r.delay != null ? ' +' + Math.round(r.delay) : '') + '</td><td><button data-del="' + (h.length - 1 - i) + '" style="min-height:34px;padding:4px 8px">×</button></td></tr>'; }).join('') + '</table>';
+  const groups = {};
+  for (const r of h) (groups[r.origin] ||= []).push(r);
+  const avg = (a, f) => a.reduce((s, x) => s + f(x), 0) / a.length;
+  $('compare').innerHTML = '<table><tr><th>Odkud</th><th class="n">Cest</th><th class="n">Průměr</th><th class="n">Nejrychlejší</th><th class="n">Semafory ø</th><th class="n">Zpoždění ø</th></tr>' +
+    Object.entries(groups).map(([o, a]) => { const dl = a.filter(x => x.delay != null);
+      return '<tr><td>' + esc(o) + '</td><td class="n">' + a.length + '</td><td class="n">' + fmtDur(avg(a, x => x.total)) + '</td><td class="n">' + fmtDur(Math.min(...a.map(x => x.total))) +
+        '</td><td class="n">' + Math.round(avg(a, x => x.lightT)) + ' s</td><td class="n">' + (dl.length ? (Math.round(avg(dl, x => x.delay) * 10) / 10) + ' min' : '–') + '</td></tr>'; }).join('') + '</table>';
+}
+$('history').addEventListener('click', e => { const i = e.target.dataset.del; if (i == null) return; const h = store.get('jk.history', []); h.splice(+i, 1); store.set('jk.history', h); renderHistory(); });
+function download(name, text, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+$('csvBtn').onclick = () => {
+  const h = store.get('jk.history', []);
+  const head = 'datum;odkud;dorazil;celkem_s;chuze_s;jizda_s;cekani_zastavka_s;pocet_stani;stani_s;vzdalenost_m;linka;zpozdeni_nastup_min;semafory';
+  const rows = h.map(r => [r.date, r.origin, r.arrived ? 'ano' : 'ne', Math.round(r.total), Math.round(r.walkT), Math.round(r.rideT), Math.round(r.waitT), r.lights, Math.round(r.lightT), r.dist, r.line, r.delay ?? '', r.sema].join(';'));
+  download('cesty-jaroska.csv', '﻿' + [head, ...rows].join('\n'), 'text/csv');
+};
+$('gpxBtn').onclick = () => {
+  if (!lastResult) return;
+  const pts = lastResult.track.map(([la, ln, t]) => '<trkpt lat="' + la + '" lon="' + ln + '"><time>' + new Date(t * 1000).toISOString() + '</time></trkpt>').join('');
+  download('cesta-' + lastResult.date.slice(0, 16).replace(/[:T]/g, '-') + '.gpx', '<?xml version="1.0"?><gpx version="1.1" creator="Cesta na Jarošku"><trk><trkseg>' + pts + '</trkseg></trk></gpx>', 'application/gpx+xml');
+};
+$('copyBtn').onclick = async () => { try { await navigator.clipboard.writeText($('sheetLine').textContent); $('copyBtn').textContent = 'Zkopírováno'; } catch { $('copyBtn').textContent = 'Označ text ručně'; } setTimeout(() => $('copyBtn').textContent = 'Zkopírovat řádek', 1500); };
+let clearArm = false;
+$('clearBtn').onclick = () => { if (!clearArm) { clearArm = true; $('clearBtn').textContent = 'Opravdu smazat?'; setTimeout(() => { clearArm = false; $('clearBtn').textContent = 'Smazat vše'; }, 3000); return; } store.set('jk.history', []); renderHistory(); };
+$('startBtn').onclick = () => begin(false);
+$('finishBtn').onclick = finish;
+$('cancelBtn').onclick = () => { stopAll(); trip = null; show('setup'); };
+$('newBtn').onclick = () => show('setup');
+$('lightBtn').onclick = () => {
+  if (!trip || !trip.pts.length) return; const p = trip.pts[trip.pts.length - 1];
+  if (!trip.curStop) { trip.curStop = { t0: p.t, t1: p.t, lat: p.lat, lng: p.lng, kind: 'light' }; trip.phase = 'stop'; } render();
+};
+$('boardBtn').onclick = () => {
+  if (!trip) return; const t = trip.pts.length ? trip.pts[trip.pts.length - 1].t : Date.now() / 1000;
+  if (trip.phase === 'ride') endRide(trip, t); else { if (trip.mode === 'walk') { trip.mode = 'auto'; connectStream(); } startRide(trip, t, null, true); }
+  render();
+};
+$('setTargetBtn').onclick = () => {
+  $('setTargetBtn').textContent = 'Zjišťuji polohu…';
+  navigator.geolocation.getCurrentPosition(p => {
+    target = { lat: p.coords.latitude, lng: p.coords.longitude }; store.set('jk.target', target);
+    $('setTargetBtn').textContent = 'Cíl uložen (±' + Math.round(p.coords.accuracy) + ' m)'; targetText();
+  }, e => { $('setTargetBtn').textContent = e.code === 1 ? 'Povol přístup k poloze' : 'Nepodařilo se, zkus venku'; }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+};
+// simulace: chůze z Moravského nám., 25 s na semaforu, chůze do cíle (10× zrychleně)
+$('simBtn').onclick = () => {
+  begin(true); trip.isSim = true; sim = 1;
+  const tg = trip.target, A = { lat: 49.19835, lng: 16.60800 }, B = { lat: 49.19935, lng: 16.61020 };
+  const path = []; let t = Date.now() / 1000;
+  const walk = (p, q, v) => { const n = Math.ceil(distM(p, q) / v); for (let i = 1; i <= n; i++) path.push({ t: t += 1, lat: p.lat + (q.lat - p.lat) * i / n + (Math.random() - .5) * 2e-5, lng: p.lng + (q.lng - p.lng) * i / n + (Math.random() - .5) * 2e-5, acc: 6 }); };
+  path.push({ t, ...A, acc: 6 }); walk(A, B, 1.4);
+  for (let i = 0; i < 25; i++) path.push({ t: t += 1, lat: B.lat + (Math.random() - .5) * 1.5e-5, lng: B.lng + (Math.random() - .5) * 1.5e-5, acc: 8 });
+  walk(B, tg, 1.4);
+  let i = 0; $('gpsInfo').textContent = 'SIMULACE';
+  sim = setInterval(() => {
+    if (!trip || i >= path.length) { clearInterval(sim); return; }
+    const ev = addPoint(trip, path[i++]); render(); onEvents(ev);
+  }, 100);
+};
+renderHistory();
+if (!window.isSecureContext) $('targetInfo').insertAdjacentHTML('afterend', '<p class="warn">Stránka není otevřená přes HTTPS – GPS nebude fungovat.</p>');
+}
+</script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</body>
+</html>
